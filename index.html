@@ -1,7 +1,7 @@
 <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SongGuesser · Daily mix</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#171325;color:#fff8eb;font:17px system-ui}main{max-width:510px;margin:auto;padding:30px 22px}header{font-weight:900;letter-spacing:-1px;font-size:24px}h1{font:italic 54px Georgia;margin:32px 0 8px}p{color:#d6cce1}section{margin:20px 0;padding:22px;border-radius:24px;background:linear-gradient(125deg,#593675,#332642)}select,input,button{font:inherit;border:0;border-radius:12px;padding:13px;width:100%;margin:5px 0}button{cursor:pointer;background:#dcfa87;color:#191920;font-weight:750}button.secondary{background:#403449;color:white}button:disabled{opacity:.55}label{display:block;margin-top:14px}small{color:#dfcfe9}#status{min-height:24px}
-</style><main><header>♫ SongGuesser</header><h1>Name that tune</h1><p>Play the clip. Can you name the song in five guesses?</p><label>Game mode<select id="pack"><option>Random mix<option>Offline melodies<option>Hindi pop<option>English pop<option>Indie<option>Local songs</select></label><div id="importer" hidden><label>Select audio files named after their songs<input id="files" type="file" accept="audio/*" multiple></label><small>Files stay in this tab. Choose two or more different titles.</small></div><section><small id="day"></small><h2 id="round">Loading…</h2><div id="screen"></div><button id="offline" class="secondary" hidden>Play an offline melody</button><button id="play">▶ Play clip</button></section><form id="form"><label>Song title<input id="titleInput" list="titles" placeholder="Start typing a title" autocomplete="off"></label><datalist id="titles"></datalist><button>Guess song</button></form><button class="secondary" id="skip">Skip this clip</button><ol id="history" aria-label="Previous attempts"></ol><p role="status" id="status"></p><button hidden id="share">Share result</button><small id="demo">Prototype catalogue · original synth melodies</small></main>
+</style><main><header>♫ SongGuesser</header><h1>Name that tune</h1><p>Play the clip. Can you name the song in five guesses?</p><label>Game mode<select id="pack"><option>Random mix<option>Playlist videos<option>Offline melodies<option>Hindi pop<option>English pop<option>Indie<option>Local songs</select></label><div id="importer" hidden><label>Select audio files named after their songs<input id="files" type="file" accept="audio/*" multiple></label><small>Files stay in this tab. Choose two or more different titles.</small></div><section><small id="day"></small><h2 id="round">Loading…</h2><div id="screen"></div><button id="offline" class="secondary" hidden>Play an offline melody</button><button id="play">▶ Play clip</button></section><form id="form"><label>Song title<input id="titleInput" list="titles" placeholder="Start typing a title" autocomplete="off"></label><datalist id="titles"></datalist><button>Guess song</button></form><button class="secondary" id="skip">Skip this clip</button><ol id="history" aria-label="Previous attempts"></ol><p role="status" id="status"></p><button hidden id="share">Share result</button><small id="demo">Prototype catalogue · original synth melodies</small></main>
 <script>
 const el = id => document.getElementById(id);
 const audio = new Audio();
@@ -11,7 +11,8 @@ let library = new Map(), target, context, source, buffer, revision = 0;
 const isLocal = () => el('pack').value === 'Local songs';
 const isRandom = () => el('pack').value === 'Random mix';
 const offline = () => el('pack').value === 'Offline melodies';
-const practice = () => isRandom() || isLocal() || offline();
+const videoMode = () => el('pack').value === 'Playlist videos';
+const practice = () => videoMode() || isRandom() || isLocal() || offline();
 const videos = {
   'Mitwa': 'ru_5PA8cwkE', 'Tu Jaane Na': 'QrGvbM-bzak', 'Tere Bina': 'JDuyyIy0TqU',
   'Viva La Vida': 'dvgZkm1xWPE', 'Counting Stars': 'hT_nvWreIhg', 'Closer': 'PT2_F-1esPk'
@@ -106,7 +107,10 @@ function startPractice() {
   stopClip();
   buffer = null;
   busy = false;
-  const titles = isRandom() ? [...new Set([...recordedTitles, ...Object.keys(videos)])] : offline() ? Object.keys(melodies) : [...library.keys()];
+  let titles = Object.keys(melodies);
+  if (isRandom()) titles = [...new Set([...recordedTitles, ...titles])];
+  if (videoMode()) titles = Object.keys(videos);
+  if (isLocal()) titles = [...library.keys()];
   if (titles.length < 2) {
     puzzle = null;
     el('day').textContent = 'Private practice';
@@ -132,7 +136,7 @@ function params(extra = {}) {
 }
 function render() {
   const done = !!puzzle.answer;
-  el('day').textContent = isRandom() ? 'Random mix' : offline() ? 'Offline melodies' : isLocal() ? 'Private practice' : puzzle.day + ' · India daily';
+  el('day').textContent = practice() ? el('pack').value : puzzle.day + ' · India daily';
   el('round').textContent = done ? 'Song revealed' : 'Clip ' + (puzzle.history.length + 1) + ' / 5 · ' + puzzle.seconds + ' s';
   el('play').disabled = done;
   el('form').hidden = el('skip').hidden = done;
@@ -189,7 +193,7 @@ el('play').onclick = async () => {
   if (practice()) {
     stopClip();
     const ticket = revision;
-    if (isRandom() && videos[target] && !recordedTitles.includes(target)) return playVideo(ticket);
+    if (videoMode()) return playVideo(ticket);
     try {
       context ||= new AudioContext();
       await context.resume();
@@ -200,7 +204,7 @@ el('play').onclick = async () => {
         if (!response.ok) throw Error();
         decoded = await context.decodeAudioData(await response.arrayBuffer());
       } else if (!decoded) {
-        decoded = offline() ? renderMelody(melodies[target]) :
+        decoded = !isLocal() ? renderMelody(melodies[target]) :
           await context.decodeAudioData(await library.get(target).arrayBuffer());
       }
       if (ticket !== revision) return;
