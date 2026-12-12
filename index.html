@@ -1,36 +1,65 @@
 <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SongGuesser · Daily mix</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#171325;color:#fff8eb;font:17px system-ui}main{max-width:510px;margin:auto;padding:30px 22px}header{font-weight:900;letter-spacing:-1px;font-size:24px}h1{font:italic 54px Georgia;margin:32px 0 8px}p{color:#d6cce1}section{margin:20px 0;padding:22px;border-radius:24px;background:linear-gradient(125deg,#593675,#332642)}select,input,button{font:inherit;border:0;border-radius:12px;padding:13px;width:100%;margin:5px 0}button{cursor:pointer;background:#dcfa87;color:#191920;font-weight:750}button.secondary{background:#403449;color:white}button:disabled{opacity:.55}label{display:block;margin-top:14px}small{color:#dfcfe9}#status{min-height:24px}
-</style><main><header>♫ SongGuesser</header><h1>Daily mix</h1><p>One mystery tune per genre. Five chances to name it.</p><label>Choose your genre<select id="pack"><option>Hindi pop<option>English pop<option>Indie</select></label><section><small id="day"></small><h2 id="round">Loading…</h2><button id="play">▶ Play clip</button></section><form id="form"><label>Song title<input id="titleInput" list="titles" placeholder="Start typing a title" autocomplete="off"></label><datalist id="titles"></datalist><button>Guess song</button></form><button class="secondary" id="skip">Skip this clip</button><p role="status" id="status"></p><button hidden id="share">Share result</button><small>Prototype catalogue · original synth melodies</small></main>
+</style><main><header>♫ SongGuesser</header><h1>Daily mix</h1><p>One mystery tune per genre. Five chances to name it.</p><label>Choose your genre<select id="pack"><option>Hindi pop<option>English pop<option>Indie</select></label><section><small id="day"></small><h2 id="round">Loading…</h2><button id="play">▶ Play clip</button></section><form id="form"><label>Song title<input id="titleInput" list="titles" placeholder="Start typing a title" autocomplete="off"></label><datalist id="titles"></datalist><button>Guess song</button></form><button class="secondary" id="skip">Skip this clip</button><ol id="history" aria-label="Previous attempts"></ol><p role="status" id="status"></p><button hidden id="share">Share result</button><small>Prototype catalogue · original synth melodies</small></main>
 <script>
-const el=id=>document.getElementById(id), lengths=[0.1,0.5,1,2,5];
-let puzzle,state,key,ctx,voice,busy=true;
-function stop(){if(voice){voice.stop();voice=null}}
-function render(){const done=!!state.answer;
- el('round').textContent=done?'Song revealed':('Clip '+(state.i+1)+' / 5 · '+lengths[state.i]+' s');
- el('play').disabled=done;el('skip').hidden=done;el('form').hidden=done;el('share').hidden=!done;
- el('status').textContent=done?((state.win?'You got it! ':'The song was ')+state.answer):state.message||''}
-async function load(){busy=true;stop();el('pack').disabled=true;
- try{const r=await fetch('/daily?'+new URLSearchParams({pack:el('pack').value}));if(!r.ok)throw Error();
- puzzle=await r.json();key='sg1/'+puzzle.day+'/'+puzzle.pack;
- state=JSON.parse(localStorage.getItem(key)||'null')||{i:0};
- el('day').textContent=puzzle.day+' · India daily';el('titles').replaceChildren(...puzzle.titles.map(t=>new Option(t)));
- el('titleInput').value='';render();busy=false}
- catch{el('status').textContent='Could not load this game. Refresh to retry.'}finally{el('pack').disabled=false}}
-el('play').onclick=async()=>{if(busy||state.answer)return;ctx ||=new AudioContext();await ctx.resume();stop();
- const osc=ctx.createOscillator(),gain=ctx.createGain(),t=ctx.currentTime,d=lengths[state.i];voice=osc;
- osc.connect(gain).connect(ctx.destination);gain.gain.setValueAtTime(.14,t);gain.gain.linearRampToValueAtTime(0,t+d);
- for(let i=0;i*.25<d;i++)osc.frequency.setValueAtTime(261.63*2**(puzzle.notes[i%6]/12),t+i*.25);
- osc.start(t);osc.stop(t+d)};
-async function attempt(skip){if(busy||state.answer)return;const title=skip?'':el('titleInput').value.trim();
- if(!skip&&!puzzle.titles.includes(title)){el('status').textContent='Choose a title from the suggestions.';return}
- busy=true;el('pack').disabled=true;stop();
- try{const r=await fetch('/guess?'+new URLSearchParams({pack:puzzle.pack,day:puzzle.day,title,end:state.i===4?'1':'0'}));
- if(r.status===409){await load();return}if(!r.ok)throw Error();const result=await r.json();
- if(result.answer)Object.assign(state,{answer:result.answer,win:result.correct});else{state.i++;state.message=skip?'Skipped. Try the longer clip.':'Different song. Try the longer clip.'}
- localStorage.setItem(key,JSON.stringify(state));el('titleInput').value='';render()}
- catch{el('status').textContent='Could not save your turn. Please retry.'}finally{busy=false;el('pack').disabled=false}}
+const el = id => document.getElementById(id);
+const audio = new Audio();
+let puzzle, busy = true;
+function params(extra = {}) {
+  return new URLSearchParams({pack: el('pack').value, day: puzzle?.day || '', ...extra});
+}
+function render() {
+  const done = !!puzzle.answer;
+  el('day').textContent = puzzle.day + ' · India daily';
+  el('round').textContent = done ? 'Song revealed' : 'Clip ' + (puzzle.history.length + 1) + ' / 5 · ' + puzzle.seconds + ' s';
+  el('play').disabled = done;
+  el('form').hidden = el('skip').hidden = done;
+  el('share').hidden = !done;
+  el('titles').replaceChildren(...puzzle.titles.map(title => new Option(title)));
+  el('history').replaceChildren(...puzzle.history.map(title => {
+    const item = document.createElement('li');
+    item.textContent = title || 'Skipped';
+    return item;
+  }));
+  el('titleInput').value = '';
+  el('status').textContent = done ? (puzzle.win ? 'You got it! ' : 'The song was ') + puzzle.answer : '';
+}
+async function request(path, method) {
+  busy = true;
+  audio.pause();
+  el('pack').disabled = true;
+  try {
+    let response = await fetch(path, {method});
+    if (response.status === 409) response = await fetch('/daily?' + params());
+    if (!response.ok) throw Error();
+    puzzle = await response.json();
+    render();
+  } catch {
+    puzzle = null;
+    el('status').textContent = 'Could not load your round. Refresh to reconnect.';
+  } finally {
+    busy = false;
+    el('pack').disabled = false;
+  }
+}
+function load() { return request('/daily?' + params(), 'GET'); }
+el('play').onclick = async () => {
+  if (busy || !puzzle || puzzle.answer) return;
+  audio.src = '/clip?' + params();
+  try { await audio.play(); }
+  catch { el('status').textContent = 'Clip unavailable. Refresh and try again.'; }
+};
+function attempt(skip) {
+  if (busy || !puzzle || puzzle.answer) return;
+  const title = skip ? '' : el('titleInput').value.trim();
+  if (!skip && !puzzle.titles.includes(title)) {
+    el('status').textContent = 'Choose a title from the suggestions.';
+    return;
+  }
+  request('/guess?' + params({title, turn: puzzle.history.length}), 'POST');
+}
 el('form').onsubmit=e=>{e.preventDefault();attempt(false)};el('skip').onclick=()=>attempt(true);el('pack').onchange=load;
-el('share').onclick=async()=>{const text='SongGuesser · '+puzzle.pack+' · '+puzzle.day+' · '+(state.win?state.i+1:'X')+'/5';
+el('share').onclick=async()=>{const text='SongGuesser · '+puzzle.pack+' · '+puzzle.day+' · '+(puzzle.win?puzzle.history.length:'X')+'/5';
  try{if(navigator.share)await navigator.share({text});else await navigator.clipboard.writeText(text)}catch{el('status').textContent=text}};load()
 </script></html>
