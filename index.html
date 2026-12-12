@@ -1,7 +1,7 @@
 <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SongGuesser · Daily mix</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#171325;color:#fff8eb;font:17px system-ui}main{max-width:510px;margin:auto;padding:30px 22px}header{font-weight:900;letter-spacing:-1px;font-size:24px}h1{font:italic 54px Georgia;margin:32px 0 8px}p{color:#d6cce1}section{margin:20px 0;padding:22px;border-radius:24px;background:linear-gradient(125deg,#593675,#332642)}select,input,button{font:inherit;border:0;border-radius:12px;padding:13px;width:100%;margin:5px 0}button{cursor:pointer;background:#dcfa87;color:#191920;font-weight:750}button.secondary{background:#403449;color:white}button:disabled{opacity:.55}label{display:block;margin-top:14px}small{color:#dfcfe9}#status{min-height:24px}
-</style><main><header>♫ SongGuesser</header><h1>Daily mix</h1><p>One mystery tune per genre. Five chances to name it.</p><label>Choose your genre<select id="pack"><option>Hindi pop<option>English pop<option>Indie<option>Local songs</select></label><div id="importer" hidden><label>Select audio files named after their songs<input id="files" type="file" accept="audio/*" multiple></label><small>Files stay in this tab. Choose two or more different titles.</small></div><section><small id="day"></small><h2 id="round">Loading…</h2><button id="play">▶ Play clip</button></section><form id="form"><label>Song title<input id="titleInput" list="titles" placeholder="Start typing a title" autocomplete="off"></label><datalist id="titles"></datalist><button>Guess song</button></form><button class="secondary" id="skip">Skip this clip</button><ol id="history" aria-label="Previous attempts"></ol><p role="status" id="status"></p><button hidden id="share">Share result</button><small id="demo">Prototype catalogue · original synth melodies</small></main>
+</style><main><header>♫ SongGuesser</header><h1>Name that tune</h1><p>Play the clip. Can you name the song in five guesses?</p><label>Game mode<select id="pack"><option>Random mix<option>Hindi pop<option>English pop<option>Indie<option>Local songs</select></label><div id="importer" hidden><label>Select audio files named after their songs<input id="files" type="file" accept="audio/*" multiple></label><small>Files stay in this tab. Choose two or more different titles.</small></div><section><small id="day"></small><h2 id="round">Loading…</h2><button id="play">▶ Play clip</button></section><form id="form"><label>Song title<input id="titleInput" list="titles" placeholder="Start typing a title" autocomplete="off"></label><datalist id="titles"></datalist><button>Guess song</button></form><button class="secondary" id="skip">Skip this clip</button><ol id="history" aria-label="Previous attempts"></ol><p role="status" id="status"></p><button hidden id="share">Share result</button><small id="demo">Prototype catalogue · original synth melodies</small></main>
 <script>
 const el = id => document.getElementById(id);
 const audio = new Audio();
@@ -9,16 +9,44 @@ let puzzle, busy = true;
 const lengths = [0.1, 0.5, 1, 2, 5];
 let library = new Map(), target, context, source, buffer, revision = 0;
 const isLocal = () => el('pack').value === 'Local songs';
+const isRandom = () => el('pack').value === 'Random mix';
+const practice = () => isRandom() || isLocal();
+// MIDI pitches and beat lengths for the opening phrase of each melody.
+const melodies = {
+  'Ode to Joy': [[64,1],[64,1],[65,1],[67,1],[67,1],[65,1],[64,1],[62,1],[60,1],[60,1],[62,1],[64,1]],
+  'Frère Jacques': [[60,1],[62,1],[64,1],[60,1],[60,1],[62,1],[64,1],[60,1],[64,1],[65,1],[67,2]],
+  'Jingle Bells': [[64,1],[64,1],[64,2],[64,1],[64,1],[64,2],[64,1],[67,1],[60,1.5],[62,.5],[64,2]],
+  'Twinkle Twinkle Little Star': [[60,1],[60,1],[67,1],[67,1],[69,1],[69,1],[67,2],[65,1],[65,1],[64,1],[64,1]],
+  'London Bridge': [[67,1.5],[69,.5],[67,1],[65,1],[64,1],[65,1],[67,2],[62,1],[64,1],[65,2]],
+  'Row Row Row Your Boat': [[60,1.5],[60,1.5],[60,1],[62,.5],[64,1.5],[64,1],[62,.5],[64,1],[65,.5],[67,3]]
+};
+function renderMelody(notes) {
+  const rate = context.sampleRate;
+  const result = context.createBuffer(1, rate * 5, rate);
+  const samples = result.getChannelData(0);
+  let start = 0;
+  for (const [pitch, beats] of notes) {
+    const count = Math.round(beats * 0.48 * rate);
+    const frequency = 440 * 2 ** ((pitch - 69) / 12);
+    for (let i = 0; i < count && start + i < samples.length; i++) {
+      const t = i / rate, phase = 2 * Math.PI * frequency * t;
+      const envelope = Math.min(1, i / (rate * .004), (count-i) / (rate * .04));
+      samples[start+i] = .32 * envelope * Math.exp(-2*t) * (Math.sin(phase) + .25*Math.sin(2*phase));
+    }
+    start += count;
+  }
+  return result;
+}
 function stopClip() {
   revision++;
   audio.pause();
   if (source) { source.stop(); source = null; }
 }
-function startLocal() {
+function startPractice() {
   stopClip();
   buffer = null;
   busy = false;
-  const titles = [...library.keys()];
+  const titles = isRandom() ? Object.keys(melodies) : [...library.keys()];
   if (titles.length < 2) {
     puzzle = null;
     el('day').textContent = 'Private practice';
@@ -31,12 +59,12 @@ function startLocal() {
   }
   const choices = titles.filter(title => title !== target);
   target = choices[Math.floor(Math.random() * choices.length)];
-  puzzle = {titles, history: [], seconds: lengths[0], pack: 'Local songs'};
+  puzzle = {titles, history: [], seconds: lengths[0], pack: el('pack').value};
   render();
 }
 el('files').onchange = () => {
   library = new Map(Array.from(el('files').files, file => [file.name.replace(/\.[^.]+$/, ''), file]));
-  startLocal();
+  startPractice();
   if (library.size < 2) el('status').textContent = 'Select at least two distinct song titles together.';
 };
 function params(extra = {}) {
@@ -44,12 +72,12 @@ function params(extra = {}) {
 }
 function render() {
   const done = !!puzzle.answer;
-  el('day').textContent = isLocal() ? 'Private practice' : puzzle.day + ' · India daily';
+  el('day').textContent = isRandom() ? 'Classic melodies' : isLocal() ? 'Private practice' : puzzle.day + ' · India daily';
   el('round').textContent = done ? 'Song revealed' : 'Clip ' + (puzzle.history.length + 1) + ' / 5 · ' + puzzle.seconds + ' s';
   el('play').disabled = done;
   el('form').hidden = el('skip').hidden = done;
   el('share').hidden = !done;
-  el('share').textContent = isLocal() ? 'Play another local song' : 'Share result';
+  el('share').textContent = practice() ? 'Play another song' : 'Share result';
   el('titles').replaceChildren(...puzzle.titles.map(title => new Option(title)));
   el('history').replaceChildren(...puzzle.history.map(title => {
     const item = document.createElement('li');
@@ -80,21 +108,21 @@ async function request(path, method) {
 function load() {
   stopClip();
   el('importer').hidden = !isLocal();
-  el('demo').hidden = isLocal();
-  if (isLocal()) return startLocal();
+  el('demo').hidden = practice();
+  if (practice()) return startPractice();
   buffer = null;
   return request('/daily?' + params(), 'GET');
 }
 el('play').onclick = async () => {
   if (busy || !puzzle || puzzle.answer) return;
-  if (isLocal()) {
+  if (practice()) {
     stopClip();
     const ticket = revision;
     try {
       context ||= new AudioContext();
       await context.resume();
       if (ticket !== revision) return;
-      const decoded = buffer || await context.decodeAudioData(await library.get(target).arrayBuffer());
+      const decoded = buffer || (isRandom() ? renderMelody(melodies[target]) : await context.decodeAudioData(await library.get(target).arrayBuffer()));
       if (ticket !== revision) return;
       buffer = decoded;
       source = context.createBufferSource();
@@ -117,7 +145,7 @@ function attempt(skip) {
     el('status').textContent = 'Choose a title from the suggestions.';
     return;
   }
-  if (isLocal()) {
+  if (practice()) {
     stopClip();
     puzzle.history.push(title);
     puzzle.win = title === target;
@@ -129,6 +157,6 @@ function attempt(skip) {
   request('/guess?' + params({title, turn: puzzle.history.length}), 'POST');
 }
 el('form').onsubmit=e=>{e.preventDefault();attempt(false)};el('skip').onclick=()=>attempt(true);el('pack').onchange=load;
-el('share').onclick=async()=>{if(isLocal()) return startLocal();const text='SongGuesser · '+puzzle.pack+' · '+puzzle.day+' · '+(puzzle.win?puzzle.history.length:'X')+'/5';
+el('share').onclick=async()=>{if(practice()) return startPractice();const text='SongGuesser · '+puzzle.pack+' · '+puzzle.day+' · '+(puzzle.win?puzzle.history.length:'X')+'/5';
  try{if(navigator.share)await navigator.share({text});else await navigator.clipboard.writeText(text)}catch{el('status').textContent=text}};load()
 </script></html>
