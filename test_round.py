@@ -20,7 +20,12 @@ class DailyRoundTest(unittest.TestCase):
             threading.Thread(target=http.serve_forever, daemon=True).start()
             self.addCleanup(http.shutdown)
             client = build_opener(HTTPCookieProcessor(CookieJar()))
-            query = {"pack": "Indie"}
+            sample = Path(tmp) / "sample.wav"
+            with wave.open(str(sample), "wb") as out:
+                out.setparams((1, 2, 22050, 0, "NONE", ""))
+                out.writeframes(bytes(22050 * 5 * 2))
+            self.enterContext(patch.object(server, "recordings", return_value={"Mitwa": sample}))
+            query = {"pack": "Hindi pop"}
 
             def call(path, method="GET", **fields):
                 url = f"http://127.0.0.1:{http.server_port}/{path}?" + urlencode({**query, **fields})
@@ -32,7 +37,7 @@ class DailyRoundTest(unittest.TestCase):
             for turn, seconds in enumerate(server.LENGTHS):
                 for replay in range(2):
                     with wave.open(io.BytesIO(call("clip"))) as wav:
-                        self.assertEqual(wav.getnframes() / wav.getframerate(), seconds)
+                        self.assertEqual(len(wav.readframes(22050 * 6)) / (2 * wav.getframerate()), seconds)
                 result = json.loads(call("guess", "POST", turn=turn, title=""))
                 self.assertEqual(json.loads(call("daily")), result)
                 self.assertEqual(bool(result["answer"]), turn == 4)
