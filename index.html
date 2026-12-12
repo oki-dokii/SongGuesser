@@ -1,7 +1,7 @@
 <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SongGuesser · Daily mix</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#171325;color:#fff8eb;font:17px system-ui}main{max-width:510px;margin:auto;padding:30px 22px}header{font-weight:900;letter-spacing:-1px;font-size:24px}h1{font:italic 54px Georgia;margin:32px 0 8px}p{color:#d6cce1}section{margin:20px 0;padding:22px;border-radius:24px;background:linear-gradient(125deg,#593675,#332642)}select,input,button{font:inherit;border:0;border-radius:12px;padding:13px;width:100%;margin:5px 0}button{cursor:pointer;background:#dcfa87;color:#191920;font-weight:750}button.secondary{background:#403449;color:white}button:disabled{opacity:.55}label{display:block;margin-top:14px}small{color:#dfcfe9}#status{min-height:24px}
-</style><main><header>♫ SongGuesser</header><h1>Name that tune</h1><p>Play the clip. Can you name the song in five guesses?</p><label>Game mode<select id="pack"><option>Random mix<option>Hindi pop<option>English pop<option>Indie<option>Local songs</select></label><div id="importer" hidden><label>Select audio files named after their songs<input id="files" type="file" accept="audio/*" multiple></label><small>Files stay in this tab. Choose two or more different titles.</small></div><section><small id="day"></small><h2 id="round">Loading…</h2><button id="play">▶ Play clip</button></section><form id="form"><label>Song title<input id="titleInput" list="titles" placeholder="Start typing a title" autocomplete="off"></label><datalist id="titles"></datalist><button>Guess song</button></form><button class="secondary" id="skip">Skip this clip</button><ol id="history" aria-label="Previous attempts"></ol><p role="status" id="status"></p><button hidden id="share">Share result</button><small id="demo">Prototype catalogue · original synth melodies</small></main>
+</style><main><header>♫ SongGuesser</header><h1>Name that tune</h1><p>Play the clip. Can you name the song in five guesses?</p><label>Game mode<select id="pack"><option>Random mix<option>Offline melodies<option>Hindi pop<option>English pop<option>Indie<option>Local songs</select></label><div id="importer" hidden><label>Select audio files named after their songs<input id="files" type="file" accept="audio/*" multiple></label><small>Files stay in this tab. Choose two or more different titles.</small></div><section><small id="day"></small><h2 id="round">Loading…</h2><div id="screen"></div><button id="offline" class="secondary" hidden>Play an offline melody</button><button id="play">▶ Play clip</button></section><form id="form"><label>Song title<input id="titleInput" list="titles" placeholder="Start typing a title" autocomplete="off"></label><datalist id="titles"></datalist><button>Guess song</button></form><button class="secondary" id="skip">Skip this clip</button><ol id="history" aria-label="Previous attempts"></ol><p role="status" id="status"></p><button hidden id="share">Share result</button><small id="demo">Prototype catalogue · original synth melodies</small></main>
 <script>
 const el = id => document.getElementById(id);
 const audio = new Audio();
@@ -10,7 +10,63 @@ const lengths = [0.1, 0.5, 1, 2, 5];
 let library = new Map(), target, context, source, buffer, revision = 0;
 const isLocal = () => el('pack').value === 'Local songs';
 const isRandom = () => el('pack').value === 'Random mix';
-const practice = () => isRandom() || isLocal();
+const offline = () => el('pack').value === 'Offline melodies';
+const practice = () => isRandom() || isLocal() || offline();
+const videos = {
+  'Mitwa': 'ru_5PA8cwkE', 'Tu Jaane Na': 'QrGvbM-bzak', 'Tere Bina': 'JDuyyIy0TqU',
+  'Viva La Vida': 'dvgZkm1xWPE', 'Counting Stars': 'hT_nvWreIhg', 'Closer': 'PT2_F-1esPk'
+};
+let player, loadTimer, clipTimer, api;
+function videoAPI() {
+  if (window.YT?.Player) return Promise.resolve();
+  if (!api) api = new Promise((resolve, reject) => {
+    window.onYouTubeIframeAPIReady = resolve;
+    const script = document.createElement('script');
+    script.src = 'https://www.youtube.com/iframe_api';
+    script.onerror = () => { api = null; reject(Error()); };
+    document.head.append(script);
+  });
+  return api;
+}
+function videoUnavailable(ticket) {
+  if (ticket !== revision) return;
+  el('status').textContent = 'YouTube playback is unavailable. Retry or play offline.';
+  el('offline').hidden = false;
+}
+async function playVideo(ticket) {
+  loadTimer = setTimeout(() => videoUnavailable(ticket), 12000);
+  try {
+    await videoAPI();
+    if (ticket !== revision) return;
+    const mount = document.createElement('div');
+    el('screen').replaceChildren(mount);
+    player = new YT.Player(mount, {
+      width: '100%', height: 240, videoId: videos[target],
+      playerVars: {playsinline: 1, origin: location.origin, start: 30},
+      events: {
+        onReady({target: yt}) {
+          if (ticket === revision) yt.loadVideoById({videoId: videos[target], startSeconds: 30, endSeconds: 30 + puzzle.seconds});
+        },
+        onStateChange(event) {
+          if (ticket !== revision || event.data !== YT.PlayerState.PLAYING) return;
+          clearTimeout(loadTimer);
+          clearTimeout(clipTimer);
+          el('offline').hidden = true;
+          el('status').textContent = '';
+          clipTimer = setTimeout(() => { if (ticket === revision) event.target.pauseVideo(); }, puzzle.seconds * 1000);
+        },
+        onAutoplayBlocked() {
+          if (ticket === revision) {
+            clearTimeout(loadTimer);
+            el('status').textContent = 'Tap play inside the YouTube player.';
+          }
+        },
+        onError() { videoUnavailable(ticket); }
+      }
+    });
+  } catch { videoUnavailable(ticket); }
+}
+el('offline').onclick = () => { el('pack').value = 'Offline melodies'; load(); };
 // MIDI pitches and beat lengths for the opening phrase of each melody.
 const melodies = {
   'Ode to Joy': [[64,1],[64,1],[65,1],[67,1],[67,1],[65,1],[64,1],[62,1],[60,1],[60,1],[62,1],[64,1]],
@@ -39,6 +95,9 @@ function renderMelody(notes) {
 }
 function stopClip() {
   revision++;
+  clearTimeout(loadTimer); clearTimeout(clipTimer);
+  if (player) { player.destroy(); player = null; }
+  el('offline').hidden = true;
   audio.pause();
   if (source) { source.stop(); source = null; }
 }
@@ -47,7 +106,7 @@ function startPractice() {
   stopClip();
   buffer = null;
   busy = false;
-  const titles = isRandom() ? [...new Set([...recordedTitles, ...Object.keys(melodies)])] : [...library.keys()];
+  const titles = isRandom() ? [...new Set([...recordedTitles, ...Object.keys(videos)])] : offline() ? Object.keys(melodies) : [...library.keys()];
   if (titles.length < 2) {
     puzzle = null;
     el('day').textContent = 'Private practice';
@@ -73,7 +132,7 @@ function params(extra = {}) {
 }
 function render() {
   const done = !!puzzle.answer;
-  el('day').textContent = isRandom() ? 'Random mix' : isLocal() ? 'Private practice' : puzzle.day + ' · India daily';
+  el('day').textContent = isRandom() ? 'Random mix' : offline() ? 'Offline melodies' : isLocal() ? 'Private practice' : puzzle.day + ' · India daily';
   el('round').textContent = done ? 'Song revealed' : 'Clip ' + (puzzle.history.length + 1) + ' / 5 · ' + puzzle.seconds + ' s';
   el('play').disabled = done;
   el('form').hidden = el('skip').hidden = done;
@@ -130,6 +189,7 @@ el('play').onclick = async () => {
   if (practice()) {
     stopClip();
     const ticket = revision;
+    if (isRandom() && videos[target] && !recordedTitles.includes(target)) return playVideo(ticket);
     try {
       context ||= new AudioContext();
       await context.resume();
@@ -140,7 +200,7 @@ el('play').onclick = async () => {
         if (!response.ok) throw Error();
         decoded = await context.decodeAudioData(await response.arrayBuffer());
       } else if (!decoded) {
-        decoded = isRandom() ? renderMelody(melodies[target]) :
+        decoded = offline() ? renderMelody(melodies[target]) :
           await context.decodeAudioData(await library.get(target).arrayBuffer());
       }
       if (ticket !== revision) return;
