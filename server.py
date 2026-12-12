@@ -58,7 +58,7 @@ def clip(notes, seconds):
 
 def recordings():
     folder = ROOT / "recordings"
-    formats = {".mp3", ".m4a", ".wav", ".flac", ".ogg", ".aac"}
+    formats = {".mp3", ".m4a", ".wav", ".flac", ".ogg", ".aac", ".mp4"}
     return {p.stem: p for p in sorted(folder.glob("*"))
             if p.suffix.lower() in formats and not p.is_symlink() and p.is_file()}
 
