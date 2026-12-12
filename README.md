@@ -2,3 +2,5 @@
 Run `python3 server.py` and open http://localhost:8000. For phone testing on the same network use the host machine's LAN address and port 8000. The local prototype has three daily genre packs with three invented synth melodies each. A browser cookie restores progress from SQLite. Run tests with `python3 -m unittest`. See docs/ for product requirements, technical requirements, interaction design and backend architecture.
 
 [Starter song candidates](catalogue/candidates.json) tracks recordings proposed for future daily rounds. Each entry identifies the song by artist or soundtrack. Playback clearance and a usable audio source are pending for all six.
+
+For private practice, choose **Local songs** and select at least two audio files together. Filenames supply the guessable titles. The browser picks a mystery recording and plays progressively longer excerpts from its beginning. Selected recordings and guesses stay in the tab and expire on reload.
