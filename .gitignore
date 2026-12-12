@@ -1,2 +1,5 @@
 rounds.sqlite3*
 __pycache__/
+
+recordings/*
+!recordings/.gitkeep

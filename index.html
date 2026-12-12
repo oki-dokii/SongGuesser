@@ -42,11 +42,12 @@ function stopClip() {
   audio.pause();
   if (source) { source.stop(); source = null; }
 }
+let recordedTitles = [];
 function startPractice() {
   stopClip();
   buffer = null;
   busy = false;
-  const titles = isRandom() ? Object.keys(melodies) : [...library.keys()];
+  const titles = isRandom() ? [...new Set([...recordedTitles, ...Object.keys(melodies)])] : [...library.keys()];
   if (titles.length < 2) {
     puzzle = null;
     el('day').textContent = 'Private practice';
@@ -72,7 +73,7 @@ function params(extra = {}) {
 }
 function render() {
   const done = !!puzzle.answer;
-  el('day').textContent = isRandom() ? 'Classic melodies' : isLocal() ? 'Private practice' : puzzle.day + ' · India daily';
+  el('day').textContent = isRandom() ? 'Random mix' : isLocal() ? 'Private practice' : puzzle.day + ' · India daily';
   el('round').textContent = done ? 'Song revealed' : 'Clip ' + (puzzle.history.length + 1) + ' / 5 · ' + puzzle.seconds + ' s';
   el('play').disabled = done;
   el('form').hidden = el('skip').hidden = done;
@@ -105,10 +106,21 @@ async function request(path, method) {
     el('pack').disabled = false;
   }
 }
-function load() {
+async function load() {
   stopClip();
   el('importer').hidden = !isLocal();
   el('demo').hidden = practice();
+  if (isRandom()) {
+    const ticket = revision;
+    busy = true;
+    try {
+      const response = await fetch('/recordings');
+      if (response.ok && ticket === revision) recordedTitles = await response.json();
+    } finally {
+      if (ticket === revision) startPractice();
+    }
+    return;
+  }
   if (practice()) return startPractice();
   buffer = null;
   return request('/daily?' + params(), 'GET');
@@ -122,7 +134,15 @@ el('play').onclick = async () => {
       context ||= new AudioContext();
       await context.resume();
       if (ticket !== revision) return;
-      const decoded = buffer || (isRandom() ? renderMelody(melodies[target]) : await context.decodeAudioData(await library.get(target).arrayBuffer()));
+      let decoded = buffer;
+      if (!decoded && isRandom() && recordedTitles.includes(target)) {
+        const response = await fetch('/recording-preview?' + new URLSearchParams({title: target}));
+        if (!response.ok) throw Error();
+        decoded = await context.decodeAudioData(await response.arrayBuffer());
+      } else if (!decoded) {
+        decoded = isRandom() ? renderMelody(melodies[target]) :
+          await context.decodeAudioData(await library.get(target).arrayBuffer());
+      }
       if (ticket !== revision) return;
       buffer = decoded;
       source = context.createBufferSource();

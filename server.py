@@ -1,4 +1,5 @@
 """Run with python3 server.py. No external dependencies."""
+import subprocess
 import io
 import math
 import secrets
@@ -55,6 +56,21 @@ def clip(notes, seconds):
     return output.getvalue()
 
 
+def recordings():
+    folder = ROOT / "recordings"
+    formats = {".mp3", ".m4a", ".wav", ".flac", ".ogg", ".aac"}
+    return {p.stem: p for p in sorted(folder.glob("*"))
+            if p.suffix.lower() in formats and not p.is_symlink() and p.is_file()}
+
+
+def recording_preview(path):
+    return subprocess.run(
+        ["ffmpeg", "-v", "error", "-nostdin", "-protocol_whitelist", "file,pipe",
+         "-i", str(path), "-t", "5", "-vn", "-ac", "1", "-ar", "22050",
+         "-f", "wav", "pipe:1"], capture_output=True, check=True, timeout=10
+    ).stdout
+
+
 class Handler(BaseHTTPRequestHandler):
     def reply(self, data, mime, cookie=None):
         self.send_response(200)
@@ -70,6 +86,19 @@ class Handler(BaseHTTPRequestHandler):
         self.handle_round()
 
     def do_GET(self):
+        url = urlparse(self.path)
+        if url.path == "/recordings":
+            return self.reply(json.dumps(sorted(recordings())).encode(), "application/json")
+        if url.path == "/recording-preview":
+            title = parse_qs(url.query).get("title", [""])[0]
+            path = recordings().get(title)
+            if path is None:
+                return self.send_error(404)
+            try:
+                preview = recording_preview(path)
+            except (OSError, subprocess.SubprocessError):
+                return self.send_error(503, "Recording unavailable")
+            return self.reply(preview, "audio/wav")
         if self.path == "/":
             return self.reply((ROOT / "index.html").read_bytes(), "text/html; charset=utf-8")
         self.handle_round()
@@ -120,4 +149,4 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == '__main__':
-    ThreadingHTTPServer(('0.0.0.0', int(os.getenv('PORT', '8000'))), Handler).serve_forever()
+    ThreadingHTTPServer(('127.0.0.1', int(os.getenv('PORT', '8000'))), Handler).serve_forever()
